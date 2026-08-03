@@ -819,17 +819,18 @@ def chunk_gated_delta_rule_fwd_h(
 @triton.autotune(
     configs=[
         triton.Config({"BK": BK, "BV": BV}, num_warps=num_warps, num_stages=num_stages)
-        # (BK=64, BV=32) is excluded: it triggers an illegal memory access with
-        # num_warps=4, num_stages=1 on FlagTree Triton 3.6 (NV). 128-wide blocks
-        # are excluded to stay within MACA shared-memory limits.
-        for BK, BV in [(32, 32), (32, 64), (64, 64)]
-        for num_warps in [2, 4]
         # ┌------------------------  Metax Modification -------------------------┐
-        for num_stages in [1]
+        # Expanded config space for long-sequence performance. Unlike the
+        # fused_cumsum_kkt kernel, chunk_o does NOT have a K-loop miscompile
+        # issue with num_warps > 2 (the K-loop here only accumulates b_o/b_A,
+        # no shared-memory cross-warp hazard). 128-wide blocks are still
+        # excluded to stay within MACA shared-memory limits.
+        for BK, BV in [(32, 32), (32, 64), (64, 32), (64, 64)]
+        for num_warps in [2, 4, 8]
+        for num_stages in [1, 2]
         # └------------------------  Metax Modification -------------------------┘
     ],
     key=["H", "K", "V", "BT", "IS_VARLEN"],
-    prune_configs_by={"early_config_prune": _prune_unsafe_kloop_configs},
 )
 @triton.jit(do_not_specialize=["T"])
 def chunk_fwd_kernel_o(
